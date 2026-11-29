@@ -73,7 +73,7 @@ jobs:
     needs: status
     if: ${{ !inputs.status_only }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 110
+    timeout-minutes: 240
     steps:
       - name: Check out the release broker
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
