@@ -78,7 +78,7 @@ jobs:
               ["Require an immutable CosmosMap source commit",
                "Run the complete native suite on Xcode and iOS 26.2",
                "Build and check the newest iPadOS WebGPU host"] - $passed == []' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150222573212/logs" |
+          gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/150222573212/logs" |
             grep -F "CosmosMap source: $SOURCE_REF" >/dev/null
           echo "Native suite and WebGPU host passed for $SOURCE_REF in run 48852740069."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
