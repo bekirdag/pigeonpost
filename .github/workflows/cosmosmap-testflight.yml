@@ -46,7 +46,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cosmosmap-ipad-testflight
+  group: ${{ inputs.reuse_verified_simulator && 'cosmosmap-r123-verified-archive' || 'cosmosmap-ipad-testflight' }}
   cancel-in-progress: false
 
 # Linux jobs use GitHub-hosted runners unless the repository variable PIGEONPOST_SELF_HOSTED_CI is
@@ -99,6 +99,9 @@ jobs:
   archive:
     name: build, archive and upload
     needs: status
+    permissions:
+      actions: read
+      contents: read
     if: ${{ !inputs.status_only }}
     runs-on: ${{ inputs.runner }}
     # Recent full simulator, archive and upload runs took over two hours.
@@ -484,6 +487,18 @@ jobs:
           du -sh "$app" "$app/Web"
           codesign --verify --deep --strict "$app"
 
+      - name: Prevent duplicate App Store uploads
+        if: inputs.reuse_verified_simulator && inputs.upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48852740069" |
+            jq -e '.status == "completed"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150222573212" |
+            jq -e 'all(.steps[]; .name != "Export and optionally upload" or .conclusion != "success")' >/dev/null
+
       - name: Export and optionally upload
         working-directory: cosmosmap/ios
         env:
@@ -512,6 +527,8 @@ jobs:
 
       - name: Keep the IPA and symbols
         if: always()
+        continue-on-error: true
+        timeout-minutes: 6
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cosmosmap-ipad-${{ inputs.build_number }}
