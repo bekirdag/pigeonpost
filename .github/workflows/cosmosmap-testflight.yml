@@ -1,8 +1,8 @@
-name: CosmosMap iPad TestFlight
+name: CosmosMap 1.23 App Store release
 
 # CosmosMap (wodohq/cosmosmap, private) is a WebGPU web app wrapped in a native
 # iPad shell. This manual broker reuses Wodo's signing credentials already proven by
-# Pigeonpost, builds the web bundle, archives the iPad app and uploads it to TestFlight.
+# Pigeonpost, builds the web bundle, archives the iPhone and iPad app and submits version 1.23 to App Review.
 
 on:
   workflow_dispatch:
@@ -73,7 +73,8 @@ jobs:
     needs: status
     if: ${{ !inputs.status_only }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 60
+    # Recent full simulator, archive and upload runs took over two hours.
+    timeout-minutes: 210
     steps:
       - name: Check out the release broker
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -476,18 +477,6 @@ jobs:
             -authenticationKeyID "$KEY_ID" \
             -authenticationKeyIssuerID "$ISSUER_ID"
 
-      - name: Put the build in front of internal testers
-        if: inputs.upload
-        env:
-          KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-          BUNDLE_ID: com.wodo.cosmosmap
-          WAIT_FOR: ${{ inputs.build_number }}
-          WAIT_MINUTES: "30"
-          FIX: "true"
-        run: python3 .github/scripts/testflight_status.py
-
       - name: Keep the IPA and symbols
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -507,3 +496,46 @@ jobs:
           rm -f "$GITHUB_WORKSPACE/cosmosmap/ios/CosmosMap/Resources/GoogleService-Info.plist"
           rm -rf "$HOME/Library/MobileDevice/Provisioning Profiles"
           security delete-keychain "$RUNNER_TEMP/cosmosmap-signing.keychain-db" 2>/dev/null || true
+
+  review:
+    name: Submit 1.23 to App Review
+    needs: archive
+    if: inputs.upload && inputs.marketing_version == '1.23' && inputs.build_number == '87'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the pinned release script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: wodohq/cosmosmap
+          ref: 45272d65b3fe36e3bac3c4b382db705add904602
+          ssh-key: ${{ secrets.COSMOSMAP_DEPLOY_KEY }}
+          persist-credentials: false
+          lfs: false
+          sparse-checkout: ios/scripts
+
+      - name: Wait for processing and submit with the App Store Connect key
+        shell: bash
+        env:
+          KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          OPERATION: prepare_review
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 2100))
+          while ! python3 ios/scripts/appstore_release.py > appstore-report.json 2> appstore-error.log; do
+            if (( SECONDS >= deadline )) || ! grep -Fq 'Build 1.23 (87) must finish processing' appstore-error.log; then
+              cat appstore-error.log >&2
+              exit 1
+            fi
+            sleep 30
+          done
+          cat appstore-report.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the App Store submission report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cosmosmap-appstore-report
+          path: appstore-report.json
+          retention-days: 7
