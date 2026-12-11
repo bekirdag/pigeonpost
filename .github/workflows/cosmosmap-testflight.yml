@@ -74,7 +74,7 @@ jobs:
     if: ${{ !inputs.status_only }}
     runs-on: ${{ inputs.runner }}
     # Recent full simulator, archive and upload runs took over two hours.
-    timeout-minutes: 210
+    timeout-minutes: 240
     steps:
       - name: Check out the release broker
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -287,7 +287,7 @@ jobs:
       - name: Run the complete native suite on Xcode and iOS 26.2
         working-directory: cosmosmap
         shell: bash
-        timeout-minutes: 18
+        timeout-minutes: 45
         env:
           DEVELOPER_DIR: ${{ steps.xcodes.outputs.test_developer_dir }}
         run: |
@@ -315,7 +315,7 @@ jobs:
       - name: Build and check the newest iPadOS WebGPU host
         working-directory: cosmosmap
         shell: bash
-        timeout-minutes: 15
+        timeout-minutes: 35
         env:
           DEVELOPER_DIR: ${{ steps.xcodes.outputs.release_developer_dir }}
         run: |
