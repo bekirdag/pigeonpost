@@ -31,6 +31,11 @@ on:
         required: true
         default: false
         type: boolean
+      reuse_verified_simulator:
+        description: "Reuse the verified native and WebGPU checks for the pinned r123 source."
+        required: false
+        default: false
+        type: boolean
       runner:
         description: "Runner image. Needs Xcode 26 or later."
         required: false
@@ -50,9 +55,32 @@ concurrency:
 jobs:
   status:
     name: App Store Connect preflight
-    runs-on: ${{ vars.PIGEONPOST_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","wodo-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.reuse_verified_simulator && vars.PIGEONPOST_SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","wodo-ci"]') || 'ubuntu-latest' }}
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 10
     steps:
+      - name: Confirm the previous checked build is the exact release source
+        if: inputs.reuse_verified_simulator
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'bekirdag/pigeonpost'
+          test "$SOURCE_REF" = 'a155bcaf7f5c7191a5356adba8b9fd7092bbfb74'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48852740069" |
+            jq -e '.workflow_id == 365270651 and .head_sha == "5db80cf22f8520fcb728f0599bee2198a66fc28b"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150222573212" |
+            jq -e '(.steps | map(select(.conclusion == "success").name)) as $passed |
+              ["Require an immutable CosmosMap source commit",
+               "Run the complete native suite on Xcode and iOS 26.2",
+               "Build and check the newest iPadOS WebGPU host"] - $passed == []' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/150222573212/logs" |
+            grep -F "CosmosMap source: $SOURCE_REF" >/dev/null
+          echo "Native suite and WebGPU host passed for $SOURCE_REF in run 48852740069."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -210,6 +238,7 @@ jobs:
           xcodebuild -version
 
       - name: Reconcile the simulator runtime with the SDK
+        if: ${{ !inputs.reuse_verified_simulator }}
         shell: bash
         run: |
           set -euo pipefail
@@ -285,6 +314,7 @@ jobs:
           plutil -lint ExportOptions.plist
 
       - name: Run the complete native suite on Xcode and iOS 26.2
+        if: ${{ !inputs.reuse_verified_simulator }}
         working-directory: cosmosmap
         shell: bash
         timeout-minutes: 45
@@ -313,6 +343,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Build and check the newest iPadOS WebGPU host
+        if: ${{ !inputs.reuse_verified_simulator }}
         working-directory: cosmosmap
         shell: bash
         timeout-minutes: 35
@@ -371,7 +402,9 @@ jobs:
           PY
 
       - name: Keep simulator screenshot and native test results
-        if: always()
+        if: ${{ always() && !inputs.reuse_verified_simulator }}
+        continue-on-error: true
+        timeout-minutes: 6
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cosmosmap-ipad-simulator-${{ inputs.build_number }}
