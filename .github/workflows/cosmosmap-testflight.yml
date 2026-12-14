@@ -1,8 +1,8 @@
-name: CosmosMap 1.23 App Store release
+name: CosmosMap 1.24 App Store release
 
 # CosmosMap (wodohq/cosmosmap, private) is a WebGPU web app wrapped in a native
 # iPad shell. This manual broker reuses Wodo's signing credentials already proven by
-# Pigeonpost, builds the web bundle, archives the iPhone and iPad app and submits version 1.23 to App Review.
+# Pigeonpost, builds the web bundle, archives the iPhone and iPad app and submits version 1.24 to App Review.
 
 on:
   workflow_dispatch:
@@ -548,9 +548,9 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/cosmosmap-signing.keychain-db" 2>/dev/null || true
 
   review:
-    name: Submit 1.23 to App Review
+    name: Submit 1.24 to App Review
     needs: archive
-    if: inputs.upload && inputs.marketing_version == '1.23' && inputs.build_number == '87'
+    if: inputs.upload && inputs.marketing_version == '1.24' && inputs.build_number == '88'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -558,7 +558,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: wodohq/cosmosmap
-          ref: 45272d65b3fe36e3bac3c4b382db705add904602
+          ref: b4428fbd82d091d0b2321caaba67272868ade351
           ssh-key: ${{ secrets.COSMOSMAP_DEPLOY_KEY }}
           persist-credentials: false
           lfs: false
@@ -575,7 +575,7 @@ jobs:
           set -euo pipefail
           deadline=$((SECONDS + 2100))
           while ! python3 ios/scripts/appstore_release.py > appstore-report.json 2> appstore-error.log; do
-            if (( SECONDS >= deadline )) || ! grep -Fq 'Build 1.23 (87) must finish processing' appstore-error.log; then
+            if (( SECONDS >= deadline )) || ! grep -Fq 'Build 1.24 (88) must finish processing' appstore-error.log; then
               cat appstore-error.log >&2
               exit 1
             fi
