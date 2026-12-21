@@ -423,14 +423,17 @@ def validate_upload_operation(operation, total_size: int):
     hostname = parsed.hostname or ""
     if (
         parsed.scheme != "https"
-        or not hostname.endswith(".blobstore.apple.com")
+        # Apple now hands out asset hosts other than *.blobstore.apple.com (the Game Center broker
+        # met the same change); any HTTPS host under apple.com is Apple's.
+        or not (hostname == "apple.com" or hostname.endswith(".apple.com"))
         or parsed.port not in (None, 443)
         or parsed.username is not None
         or parsed.password is not None
         or parsed.fragment
         or not parsed.query
     ):
-        raise RuntimeError("Apple returned a screenshot upload URL outside its HTTPS blob store")
+        raise RuntimeError(
+            f"Apple returned a screenshot upload URL outside apple.com (host {hostname or '?'})")
     if not isinstance(headers, list) or len(headers) > 32:
         raise RuntimeError("Apple returned malformed screenshot upload headers")
     validated_headers = []
