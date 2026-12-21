@@ -1,0 +1,90 @@
+name: Cubemeld App Store Full game
+
+# Manual and fail-closed. Cubemeld's one purchase, "Full game", is defined in the Cubemeld
+# checkout at an exact commit (fastlane/iap_products.json, fastlane/pricing/fullgame_prices.json,
+# fastlane/iap_review_screenshot.json). "audit" only reads; "apply" creates or fills what is
+# missing and sets the per-country price schedule; "delete_gold_drafts" removes the five
+# never-submitted Gold consumables of the old design. The production-release environment holds
+# the existing Wodo App Store Connect key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Exact 40-character Cubemeld source commit."
+        required: true
+        type: string
+      operation:
+        description: "What to do."
+        required: true
+        default: audit
+        type: choice
+        options: [audit, apply, delete_gold_drafts]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cubemeld-app-store-catalog
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    name: ${{ inputs.operation }} Full game
+    runs-on: ${{ vars.PIGEONPOST_SELF_HOSTED_CI == 'true' && fromJSON('["self-hosted","Linux","X64","wodo-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    environment: production-release
+    steps:
+      - name: Check out the release broker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the self-hosted worker (no-op on GitHub-hosted runners)
+        uses: ./.github/actions/self-hosted-prereqs
+        with:
+          apt-packages: ruby
+
+      - name: Test the broker offline
+        run: |
+          python3 .github/scripts/test_cubemeld_iap.py
+          python3 .github/scripts/test_cubemeld_fullgame.py
+
+      - name: Require an immutable Cubemeld source commit
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::source_ref must be an exact lowercase 40-character commit SHA.'
+            exit 1
+          fi
+
+      - name: Check out Cubemeld's catalog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirdag/cubeio_ios_game
+          ref: ${{ inputs.source_ref }}
+          path: cubemeld
+          ssh-key: ${{ secrets.CUBEMELD_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Validate Cubemeld's purchase contract
+        working-directory: cubemeld
+        run: ruby scripts/validate_cubemeld_iap_contract.rb
+
+      - name: Run against App Store Connect
+        env:
+          KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          OPERATION: ${{ inputs.operation }}
+          CUBEMELD_ROOT: cubemeld
+        run: python3 .github/scripts/cubemeld_fullgame.py | tee fullgame-report.json
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cubemeld-fullgame-report
+          path: fullgame-report.json
+          retention-days: 14
