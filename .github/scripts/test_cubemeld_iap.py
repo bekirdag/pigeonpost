@@ -200,7 +200,7 @@ class UploadOperationTests(unittest.TestCase):
             IAP.ordered_upload_operations([self.operation(0, 2), self.operation(3, 3)], 6)
 
     def test_rejects_non_apple_upload_host_and_sensitive_header(self):
-        with self.assertRaisesRegex(RuntimeError, "outside its HTTPS blob store"):
+        with self.assertRaisesRegex(RuntimeError, "outside apple.com"):
             IAP.validate_upload_operation(
                 self.operation(url="https://example.invalid/upload"), 6
             )
