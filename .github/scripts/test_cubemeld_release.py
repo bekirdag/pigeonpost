@@ -77,6 +77,33 @@ def main():
     assert not rel.screenshot_plan([("1", md5(a)), ("2", md5(b))], [("x", a), ("y", b)])
     assert rel.screenshot_plan([("1", md5(b)), ("2", md5(a))], [("x", a), ("y", b)])
     assert rel.screenshot_plan([], [("x", a)])
+    # A never-priced app: the schedule 404s on manualPrices and availability has no territories yet.
+    class FakeClient:
+        def call(self, method, path, body=None, params=None, allow_404=False):
+            if path.endswith("/appPriceSchedule"):
+                return {"data": {"id": "app"}}
+            if path.endswith("/manualPrices"):
+                assert allow_404
+                return None
+            if path.endswith("/appAvailabilityV2"):
+                return {"data": {"id": "app", "attributes": {}}}
+            raise AssertionError(path)
+
+        def list_all(self, path, params=None):
+            if path.endswith("/appPricePoints"):
+                return [{"id": "p1", "attributes": {"customerPrice": "0.99"}},
+                        {"id": "p0", "attributes": {"customerPrice": "0.0"}}]
+            if path.endswith("/territoryAvailabilities"):
+                raise rel.base.ApiError("GET", path, 404, "missing")
+            if path == "/v1/territories":
+                return [{"id": "USA"}, {"id": "TUR"}]
+            raise AssertionError(path)
+
+    rel.REPORT["actions"].clear()
+    rel.ensure_free_price(FakeClient(), "app")
+    rel.ensure_availability(FakeClient(), "app")
+    assert rel.REPORT["actions"] == ["would: set the app price to free",
+                                     "would: made the app available in all 2 territories"], rel.REPORT["actions"]
     print("cubemeld_release offline checks passed")
 
 
