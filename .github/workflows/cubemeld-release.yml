@@ -1,0 +1,98 @@
+name: Cubemeld App Store release
+
+# Manual and fail-closed. Cubemeld's App Store listing is defined in the Cubemeld checkout at an
+# exact commit (fastlane/release.json, fastlane/store_text/, fastlane/screenshots.json).
+# "audit" only reads; "metadata" fills the editable iOS version (text, screenshots, category, age
+# rating, content rights, review note, free price); "submit" also attaches build_number, submits
+# the Full game purchase with the version and sends it to App Review. The production-release
+# environment holds the existing Wodo App Store Connect key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Exact 40-character Cubemeld source commit."
+        required: true
+        type: string
+      operation:
+        description: "What to do."
+        required: true
+        default: audit
+        type: choice
+        options: [audit, metadata, submit]
+      build_number:
+        description: "Build (CFBundleVersion) to submit. Only used by submit."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cubemeld-app-store-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: ${{ inputs.operation }} Cubemeld release
+    runs-on: ${{ vars.PIGEONPOST_SELF_HOSTED_CI == 'true' && fromJSON('["self-hosted","Linux","X64","wodo-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    environment: production-release
+    steps:
+      - name: Check out the release broker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the self-hosted worker (no-op on GitHub-hosted runners)
+        uses: ./.github/actions/self-hosted-prereqs
+
+      - name: Test the broker offline
+        run: python3 .github/scripts/test_cubemeld_release.py
+
+      - name: Require an immutable Cubemeld source commit and a numeric build
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::source_ref must be an exact lowercase 40-character commit SHA.'
+            exit 1
+          fi
+          if [[ "$OPERATION" == submit && ! "$BUILD_NUMBER" =~ ^[0-9]{1,6}$ ]]; then
+            echo '::error::submit needs a numeric build_number.'
+            exit 1
+          fi
+
+      - name: Check out Cubemeld's listing
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bekirdag/cubeio_ios_game
+          ref: ${{ inputs.source_ref }}
+          path: cubemeld
+          ssh-key: ${{ secrets.CUBEMELD_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout: |
+            fastlane
+
+      - name: Run against App Store Connect
+        env:
+          KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          OPERATION: ${{ inputs.operation }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          CUBEMELD_ROOT: cubemeld
+        run: |
+          set -o pipefail
+          python3 .github/scripts/cubemeld_release.py | tee release-report.json
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cubemeld-release-report
+          path: release-report.json
+          retention-days: 14
