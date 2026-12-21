@@ -275,8 +275,9 @@ def ensure_app_info(client, app, release, texts):
 def ensure_free_price(client, app_id):
     schedule = client.call("GET", f"/v1/apps/{app_id}/appPriceSchedule", allow_404=True)
     if schedule and schedule.get("data"):
+        # An app that never had a price answers the schedule with its own id and 404s here.
         prices = client.call("GET", f"/v1/appPriceSchedules/{schedule['data']['id']}/manualPrices",
-                             params={"include": "appPricePoint", "limit": 50}) or {}
+                             params={"include": "appPricePoint", "limit": 50}, allow_404=True) or {}
         points = [i for i in prices.get("included", []) if i["type"] == "appPricePoints"]
         customer = sorted({p["attributes"].get("customerPrice") for p in points})
         REPORT["price"] = customer
@@ -301,14 +302,20 @@ def ensure_free_price(client, app_id):
 def ensure_availability(client, app_id):
     current = client.call("GET", f"/v1/apps/{app_id}/appAvailabilityV2", allow_404=True)
     if current and current.get("data"):
-        terr = client.list_all(f"/v2/appAvailabilities/{current['data']['id']}/territoryAvailabilities",
-                               params={"limit": 200})
-        available = sum(1 for t in terr if t["attributes"].get("available"))
-        REPORT["availability"] = {"available": available, "total": len(terr),
-                                  "newTerritories": current["data"]["attributes"].get("availableInNewTerritories")}
-        if available < len(terr):
-            warn(f"app is available in {available} of {len(terr)} territories; left as set")
-        return
+        try:
+            terr = client.list_all(f"/v2/appAvailabilities/{current['data']['id']}/territoryAvailabilities",
+                                   params={"limit": 200})
+        except base.ApiError as exc:
+            if getattr(exc, "status", None) != 404:
+                raise
+            terr = []
+        if terr:
+            available = sum(1 for t in terr if t["attributes"].get("available"))
+            REPORT["availability"] = {"available": available, "total": len(terr),
+                                      "newTerritories": current["data"]["attributes"].get("availableInNewTerritories")}
+            if available < len(terr):
+                warn(f"app is available in {available} of {len(terr)} territories; left as set")
+            return
     territories = client.list_all("/v1/territories", params={"limit": 200})
     if WRITE:
         client.call("POST", "/v2/appAvailabilities", body={
