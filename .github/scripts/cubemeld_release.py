@@ -501,22 +501,35 @@ def submit(client, app_id, version):
                 "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": submission["id"]}},
                 "appStoreVersion": {"data": {"type": "appStoreVersions", "id": version["id"]}}}}})
         act("added the version to a review submission")
-    # The first purchase goes to review together with the version.
+    # The first purchase goes to review together with the version: its In-App Purchase version
+    # (API 4.4.1+) is added as a second item of the same review submission. If Apple refuses that
+    # item, nothing is submitted, so the app is never reviewed without its purchase.
     iaps = [i for i in client.list_all(f"/v1/apps/{app_id}/inAppPurchasesV2", params={"limit": 200})
             if i["attributes"]["productId"] == IAP_PRODUCT_ID]
     if len(iaps) != 1:
         raise RuntimeError("Full game purchase not found")
     iap_state = iaps[0]["attributes"].get("state")
     REPORT["iap_state_before"] = iap_state
-    if iap_state == "READY_TO_SUBMIT":
-        try:
-            client.call("POST", "/v1/inAppPurchaseSubmissions", body={"data": {
-                "type": "inAppPurchaseSubmissions", "relationships": {
-                    "inAppPurchaseV2": {"data": {"type": "inAppPurchases", "id": iaps[0]["id"]}}}}})
-            act("submitted Full game with the version")
-        except base.ApiError as exc:
-            raise RuntimeError("Full game could not be submitted; version not sent: "
-                               + (exc.args[0][-600:] if exc.args else "error")) from None
+    if iap_state in ("READY_TO_SUBMIT", "PREPARE_FOR_SUBMISSION"):
+        versions = client.list_all(f"/v2/inAppPurchases/{iaps[0]['id']}/versions")
+        REPORT["iap_versions"] = [v["attributes"].get("state") for v in versions]
+        draft = [v for v in versions if v["attributes"].get("state") in ("PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW")]
+        if not draft:
+            raise RuntimeError("Full game has no draft In-App Purchase version to submit; version not sent")
+        items = client.list_all(f"/v1/reviewSubmissions/{submission['id']}/items",
+                                params={"include": "appStoreVersion,inAppPurchaseVersion"})
+        has_iap = any((i["relationships"].get("inAppPurchaseVersion", {}).get("data") or {}).get("id") == draft[0]["id"]
+                      for i in items)
+        if not has_iap:
+            try:
+                client.call("POST", "/v1/reviewSubmissionItems", body={"data": {
+                    "type": "reviewSubmissionItems", "relationships": {
+                        "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": submission["id"]}},
+                        "inAppPurchaseVersion": {"data": {"type": "inAppPurchaseVersions", "id": draft[0]["id"]}}}}})
+                act("added Full game to the review submission")
+            except base.ApiError as exc:
+                raise RuntimeError("Apple refused Full game as a submission item; version not sent: "
+                                   + (exc.args[0][-900:] if exc.args else "error")) from None
     elif iap_state not in ("WAITING_FOR_REVIEW", "IN_REVIEW", "APPROVED"):
         raise RuntimeError(f"Full game is {iap_state}; fix it before submitting the version")
     try:
