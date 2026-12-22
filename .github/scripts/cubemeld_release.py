@@ -403,14 +403,18 @@ def ensure_review_detail(client, version, release):
     if detail and detail.get("data"):
         current = detail["data"]["attributes"]
         changes = {k: v for k, v in wanted.items() if current.get(k) != v}
-        missing = [k for k in ("contactFirstName", "contactLastName", "contactPhone", "contactEmail") if not current.get(k)]
+        missing = [k for k in REVIEW_KEYS if not current.get(k)]
         if missing:
-            warn("review contact is missing " + ", ".join(missing) + "; fill it in App Store Connect")
+            contact = previous_review_contact(client, version)
+            if contact:
+                changes.update(contact)
+            else:
+                warn("review contact is missing " + ", ".join(missing) + "; fill it in App Store Connect")
         if changes:
             if WRITE:
                 client.call("PATCH", f"/v1/appStoreReviewDetails/{detail['data']['id']}", body={"data": {
                     "type": "appStoreReviewDetails", "id": detail["data"]["id"], "attributes": changes}})
-            act("updated review notes")
+            act("updated review details: " + ", ".join(sorted(k for k in changes if not k.startswith("contact")) + (["contact"] if any(k.startswith("contact") for k in changes) else [])))
         return
     contact = previous_review_contact(client, version)
     if contact is None:
@@ -422,15 +426,31 @@ def ensure_review_detail(client, version, release):
     act("created review details" + (" with the team's existing review contact" if contact else ""))
 
 
+REVIEW_KEYS = ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
+
+
 def previous_review_contact(client, version):
-    """Reuse the App Review contact the team already gave Apple (beta review, then other versions)."""
-    keys = ("contactFirstName", "contactLastName", "contactPhone", "contactEmail")
+    """Reuse the App Review contact the team already gave Apple: this app's beta review details,
+    then the newest complete review details of another app on the same team. Only the source app's
+    name is reported, never the contact itself."""
     app_id = REPORT.get("app_id")
     beta = client.call("GET", f"/v1/apps/{app_id}/betaAppReviewDetail", allow_404=True)
     if beta and beta.get("data"):
         a = beta["data"]["attributes"]
-        if all(a.get(k) for k in keys):
-            return {k: a[k] for k in keys}
+        if all(a.get(k) for k in REVIEW_KEYS):
+            REPORT["review_contact_source"] = "this app's TestFlight review details"
+            return {k: a[k] for k in REVIEW_KEYS}
+    for other in client.list_all("/v1/apps", params={"limit": 200}):
+        if other["id"] == app_id:
+            continue
+        versions = client.call("GET", f"/v1/apps/{other['id']}/appStoreVersions",
+                               params={"filter[platform]": "IOS", "limit": 5}).get("data", [])
+        for v in versions:
+            detail = client.call("GET", f"/v1/appStoreVersions/{v['id']}/appStoreReviewDetail", allow_404=True)
+            a = (detail or {}).get("data", {}).get("attributes", {}) if detail else {}
+            if all(a.get(k) for k in REVIEW_KEYS):
+                REPORT["review_contact_source"] = f"review details of {other['attributes'].get('name', 'another team app')}"
+                return {k: a[k] for k in REVIEW_KEYS}
     return None
 
 
