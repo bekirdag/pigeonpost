@@ -103,7 +103,18 @@ def main():
     rel.ensure_free_price(FakeClient(), "app")
     rel.ensure_availability(FakeClient(), "app")
     assert rel.REPORT["actions"] == ["would: set the app price to free",
-                                     "would: made the app available in all 2 territories"], rel.REPORT["actions"]
+                                     "would: made the app available in 2 of 2 territories"], rel.REPORT["actions"]
+    # An existing availability: CHN is switched off, nothing else changes.
+    class Existing(FakeClient):
+        def list_all(self, path, params=None):
+            if path.endswith("/territoryAvailabilities"):
+                return [{"id": "ta1", "attributes": {"available": True}, "relationships": {"territory": {"data": {"id": "USA"}}}},
+                        {"id": "ta2", "attributes": {"available": True}, "relationships": {"territory": {"data": {"id": "CHN"}}}}]
+            return super().list_all(path, params)
+    rel.REPORT["actions"].clear(); rel.REPORT["warnings"].clear()
+    rel.ensure_availability(Existing(), "app", ("CHN",))
+    assert rel.REPORT["actions"] == ["would: removed the app from CHN"], rel.REPORT["actions"]
+    assert rel.REPORT["availability"]["available"] == 1 and not rel.REPORT["warnings"], rel.REPORT
     print("cubemeld_release offline checks passed")
 
 

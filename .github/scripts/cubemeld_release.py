@@ -299,21 +299,31 @@ def ensure_free_price(client, app_id):
     act("set the app price to free")
 
 
-def ensure_availability(client, app_id):
+def ensure_availability(client, app_id, excluded=()):
     current = client.call("GET", f"/v1/apps/{app_id}/appAvailabilityV2", allow_404=True)
     if current and current.get("data"):
         try:
             terr = client.list_all(f"/v2/appAvailabilities/{current['data']['id']}/territoryAvailabilities",
-                                   params={"limit": 200})
+                                   params={"limit": 200, "include": "territory"})
         except base.ApiError as exc:
             if getattr(exc, "status", None) != 404:
                 raise
             terr = []
         if terr:
+            # Territories the release leaves out (China mainland needs a game approval number).
+            for t in terr:
+                code = t["id"].split("_")[0] if "_" in t["id"] else None
+                territory = (t.get("relationships", {}).get("territory", {}).get("data") or {}).get("id") or code
+                if territory in excluded and t["attributes"].get("available"):
+                    if WRITE:
+                        client.call("PATCH", f"/v1/territoryAvailabilities/{t['id']}", body={"data": {
+                            "type": "territoryAvailabilities", "id": t["id"], "attributes": {"available": False}}})
+                    t["attributes"]["available"] = False
+                    act(f"removed the app from {territory}")
             available = sum(1 for t in terr if t["attributes"].get("available"))
             REPORT["availability"] = {"available": available, "total": len(terr),
                                       "newTerritories": current["data"]["attributes"].get("availableInNewTerritories")}
-            if available < len(terr):
+            if available < len(terr) - len(excluded):
                 warn(f"app is available in {available} of {len(terr)} territories; left as set")
             return
     territories = client.list_all("/v1/territories", params={"limit": 200})
@@ -325,10 +335,10 @@ def ensure_availability(client, app_id):
                                            {"type": "territoryAvailabilities", "id": "${" + t["id"] + "}"}
                                            for t in territories]}}},
             "included": [{"type": "territoryAvailabilities", "id": "${" + t["id"] + "}",
-                          "attributes": {"available": True},
+                          "attributes": {"available": t["id"] not in excluded},
                           "relationships": {"territory": {"data": {"type": "territories", "id": t["id"]}}}}
                          for t in territories]})
-    act(f"made the app available in all {len(territories)} territories")
+    act(f"made the app available in {len(territories) - len(excluded)} of {len(territories)} territories")
 
 
 def screenshot_plan(existing, wanted):
@@ -532,7 +542,7 @@ def main():
     localizations = ensure_version_localizations(client, version, has_live, release, texts)
     ensure_app_info(client, app, release, texts)
     ensure_free_price(client, app["id"])
-    ensure_availability(client, app["id"])
+    ensure_availability(client, app["id"], tuple(release.get("excludedTerritories", [])))
     ensure_screenshots(client, localizations, shots)
     ensure_review_detail(client, version, release)
     warn("App Privacy has no API: confirm 'Data Not Collected' is published in App Store Connect")
