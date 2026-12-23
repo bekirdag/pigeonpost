@@ -21,6 +21,7 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -34,6 +35,19 @@ SHOT_TYPES = {"iphone": "APP_IPHONE_67", "ipad": "APP_IPAD_PRO_3GEN_129"}
 PREVIEW_TYPES = {"iphone": "IPHONE_67", "ipad": "IPAD_PRO_3GEN_129"}
 REPORT = {"operation": OPERATION, "actions": [], "warnings": []}
 PENDING = []  # (resource, id, label)
+
+
+class Client(base.Client):
+    """Apple's tokens last 20 minutes and a full upload takes longer, so renew every 10."""
+
+    def __init__(self):
+        super().__init__()
+        self.minted = time.monotonic()
+
+    def call(self, *args, **kwargs):
+        if time.monotonic() - self.minted > 600:
+            self.token, self.minted = base.mint_token(), time.monotonic()
+        return super().call(*args, **kwargs)
 
 
 def act(message):
@@ -159,13 +173,17 @@ def custom_pages(client, app_id, media, files):
             REPORT["warnings"].append(f"custom page {spec['name']} has no draft; left as is")
             continue
         REPORT.setdefault("pages", {})[spec["name"]] = page["attributes"].get("url")
-        for loc in client.list_all(
-                f"/v1/appCustomProductPageVersions/{draft[0]['id']}/appCustomProductPageLocalizations"):
-            asc = loc["attributes"]["locale"]
-            if asc in media["locales"]:
-                fill_localization(client, media, files, "appCustomProductPageLocalization",
-                                  "appCustomProductPageLocalizations", loc["id"], asc, spec["set"],
-                                  spec.get("order"), spec["name"])
+        locs = [loc for loc in client.list_all(
+            f"/v1/appCustomProductPageVersions/{draft[0]['id']}/appCustomProductPageLocalizations")
+            if loc["attributes"]["locale"] in media["locales"]]
+
+        def fill_one(loc, spec=spec):
+            fill_localization(client, media, files, "appCustomProductPageLocalization",
+                              "appCustomProductPageLocalizations", loc["id"], loc["attributes"]["locale"],
+                              spec["set"], spec.get("order"), spec["name"])
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(fill_one, locs))
 
 
 def page_test(client, app_id, media, files):
@@ -235,7 +253,7 @@ def main():
     if OPERATION not in ("audit", "default", "pages", "test"):
         raise RuntimeError("OPERATION must be audit, default, pages or test")
     media, files = load_media()
-    client = base.Client()
+    client = Client()
     app_id = rel.find_app(client)["id"]
     if OPERATION in ("audit", "default"):
         default_page(client, app_id, media, files)

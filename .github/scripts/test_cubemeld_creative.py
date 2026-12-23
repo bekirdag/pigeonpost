@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 for key in ("KEY", "KEY_ID", "ISSUER_ID"):
@@ -19,7 +20,7 @@ class Fake:
     """Stores what is created and answers child lists by parent."""
 
     def __init__(self):
-        self.items, self.count, self.writes = {}, 0, []
+        self.items, self.count, self.writes, self.lock = {}, 0, [], threading.RLock()
 
     def add(self, kind, attributes, parent):
         self.count += 1
@@ -28,11 +29,19 @@ class Fake:
         return item
 
     def list_all(self, path, params=None):
+        with self.lock:
+            return self._list_all(path)
+
+    def _list_all(self, path):
         _, _, _, parent, child = path.split("/")
         child = {"appStoreVersionExperimentsV2": "appStoreVersionExperiments"}.get(child, child)
         return [i for i, p in self.items.values() if p == parent and i["type"] == child]
 
     def call(self, method, path, body=None, params=None, allow_404=False):
+        with self.lock:
+            return self._call(method, path, body)
+
+    def _call(self, method, path, body):
         if method == "GET":
             item = self.items[path.split("/")[-1]][0]
             return {"data": {**item, "attributes": {**item["attributes"], "assetDeliveryState": {"state": "COMPLETE"}}}}
@@ -75,7 +84,18 @@ def build(root):
     (root / "media.json").write_text(json.dumps(media))
 
 
+def check_token_renewal():
+    minted = []
+    creative.base.mint_token = lambda: minted.append(1) or f"token{len(minted)}"
+    creative.base.Client.call = lambda self, *args, **kwargs: self.token
+    client = creative.Client()
+    assert client.call("GET", "/x") == "token1"
+    client.minted -= 601
+    assert [client.call("GET", "/x"), client.call("GET", "/x")] == ["token2", "token2"]
+
+
 def main():
+    check_token_renewal()
     creative.base.ordered_upload_operations = lambda operations, size: []
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
